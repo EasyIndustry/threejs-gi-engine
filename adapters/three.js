@@ -421,12 +421,16 @@ export function createGI(opts) {
   function agregarCambio(/** @type {import('three').Vector3} */ center, /** @type {number} */ radius) {
     // juntar con uno cercano si lo hay (arrastrar genera uno por cuadro)
     const cerca = cambios.find((c) => c.center.distanceTo(center) < radius * 0.5);
-    if (cerca) { cerca.center.lerp(center, 0.5); cerca.radius = Math.max(cerca.radius, radius); cerca.ttl = o.convergence.frames; return; }
-    cambios.push({ center, radius, ttl: o.convergence.frames });
+    if (cerca) { cerca.center.lerp(center, 0.5); cerca.radius = Math.max(cerca.radius, radius); cerca.ttl = duracionEmpujon(); return; }
+    cambios.push({ center, radius, ttl: duracionEmpujon() });
     if (cambios.length > 8) cambios.shift();
   }
 
-  function empujar() { empujon = o.convergence.frames; }
+  // el empujón dura `convergence.frames` vueltas de actualización: si se actualiza 1 de cada N
+  // sondas por cuadro, N veces más cuadros (si no, termina antes de que le toque a la mayoría)
+  const duracionEmpujon = () => Math.round(o.convergence.frames * Math.max(1, grid.count / Math.max(1, ppf)));
+  let empujonTotal = 1;
+  function empujar() { empujonTotal = duracionEmpujon(); empujon = empujonTotal; }
 
   // ---------- un pase ----------
   function pase(/** @type {import('three').Material} */ mat, /** @type {import('three').WebGLRenderTarget} */ rt) {
@@ -490,8 +494,8 @@ export function createGI(opts) {
     traceMat.uniforms.giClassifyOn.value = o.classification ? 1 : 0;
     pase(traceMat, /** @type {any} */ (raysRT));
 
-    const h = boostedHysteresis(o.hysteresis, empujon, o.convergence.frames, o.convergence.hysteresis);
-    const hd = boostedHysteresis(o.distanceHysteresis, empujon, o.convergence.frames, Math.min(o.convergence.hysteresis, o.distanceHysteresis));
+    const h = boostedHysteresis(o.hysteresis, empujon, empujonTotal, o.convergence.hysteresis);
+    const hd = boostedHysteresis(o.distanceHysteresis, empujon, empujonTotal, Math.min(o.convergence.hysteresis, o.distanceHysteresis));
     stats.hysteresis = h;
     const primera = primeraVuelta > 0 ? 1 : 0;
     const vivos = cambios.filter((c) => c.ttl > 0).slice(-8);
