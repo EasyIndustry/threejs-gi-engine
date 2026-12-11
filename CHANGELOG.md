@@ -1,5 +1,31 @@
 # Cambios
 
+## 0.2.0 — 2026-12-11
+
+- **Calidad**: `quality: 'baja' | 'media' | 'alta' | 'ultra'` (sondas por cantidad sobre los
+  bounds con celdas casi cúbicas, rayos hasta 256, atlas 6/8/12/16 y 14/16/24/32, sondas por cuadro,
+  histéresis, presupuesto); lo explícito le gana; `set({ quality })` lo vuelve a aplicar.
+  `maxProbes` y `resolution: null`.
+- **Presupuesto automático** (`budgetMs`): ajusta `probesPerFrame` con el timer query (promedio
+  exponencial, cada 8 cuadros, pasos acotados, banda muerta). La textura de rayos tiene lugar para
+  todas (cambiar es mover el viewport). Las sondas se recorren en orden disperso para que cada
+  tanda cueste parecido. El empujón de convergencia dura vueltas de grilla, no cuadros.
+- **Reubicación y clasificación** de sondas (DDGI 2021): corrimiento y estado por sonda en una
+  textura, actualizados con 32 rayos fijos; las apagadas (adentro de algo o sin superficies a
+  menos de la diagonal de la celda) tiran solo los fijos y pesan × 0,001 al leer; trazado, mezcla,
+  materiales y sondas de debug usan las posiciones reubicadas. `probeStats()`. `debug(on,
+  { states })` muestra reubicadas y apagadas.
+- **Contacto en pantalla**: AO tipo Alchemy a media resolución con blur bilateral, subida
+  bilateral y AO con rebotes en el material, solo sobre la luz indirecta difusa.
+  `update(dt, camera)`, `contact: { source }` para usar el AO de la app (GTAO), `contact.texture`,
+  `stats.contactMs`.
+- Direcciones de los rayos en una textura (una vez por cuadro en la CPU); la mezcla de distancia no
+  lee los rayos fuera del cono que pesa.
+- Ejemplo: calidad, presupuesto, reubicar/clasificar, contacto, comparar con 0.1 (pantalla partida
+  o tecla V), plugin de specular-glossiness para la villa.
+- Pruebas puras nuevas: presets, grilla por cantidad, presupuesto (con simulación), reubicación,
+  clasificación, rayos fijos, orden de recorrido, AO de contacto.
+
 ## 0.1.0 — 2026-12-11
 
 - Primera versión: GI dinámica tipo DDGI (Majercik et al. 2019) en WebGL2.

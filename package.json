@@ -1,6 +1,6 @@
 {
   "name": "threejs-gi-engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Iluminación global dinámica en tiempo real para three (WebGL2), tipo DDGI (Majercik et al. 2019): una grilla de sondas con atlas octaédricos de irradiancia y distancia, actualizados cada cuadro trazando rayos en la GPU contra el BVH de three-mesh-bvh (sin RTX), con rebotes infinitos por realimentación, objetos móviles que tiñen y tapan la luz rebotada, y emisivos que iluminan. Núcleo puro (sin three ni DOM) con pruebas y un adaptador three.",
   "type": "module",
   "license": "MIT",
