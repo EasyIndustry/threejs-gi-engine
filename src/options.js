@@ -16,8 +16,8 @@ import { QUALITY_PRESETS, isQuality } from './quality.js';
  * `relocation`: mover las sondas que caen dentro o pegadas a la geometría hacia el espacio libre
  *   (dentro de su celda). `classification`: no trazar (casi) las que no aportan: adentro de algo o
  *   sin ninguna superficie en su celda. `relocationRate`, `minFrontface` (fracción del espaciado
- *   mínimo), `backfaceThreshold`, `inactiveRays` (rayos que siguen tirando las apagadas, para
- *   prenderse si se acerca algo).
+ *   mínimo), `backfaceThreshold`, `fixedRays` (rayos sin girar con los que se reubica y
+ *   clasifica; las apagadas tiran solo esos, para prenderse si se acerca algo).
  * `contact`: AO de contacto en pantalla que modula la luz indirecta (false, true o
  *   `{ radius, intensity, samples, scale, multiBounce, source }`; ver adapters/contact.js).
  * `raysPerProbe`: rayos por sonda por cuadro (16 a 1024).
@@ -42,12 +42,12 @@ import { QUALITY_PRESETS, isQuality } from './quality.js';
  *   sunThreshold: number, maxLights: number,
  *   quality: import('./quality.js').Quality | null, maxProbes: number, budgetMs: number | null,
  *   relocation: boolean, classification: boolean, relocationRate: number, minFrontface: number,
- *   backfaceThreshold: number, inactiveRays: number, contact: ContactOptions,
+ *   backfaceThreshold: number, fixedRays: number, contact: ContactOptions,
  * }} GIOptions
  */
 
 /**
- * `radius`: alcance en unidades de la escena (null = 0,5 × el espaciado mínimo de la grilla).
+ * `radius`: alcance en unidades de la escena (null = 0,6 × el espaciado mínimo de la grilla).
  * `intensity`: cuánto oscurece. `samples`: muestras por píxel. `scale`: resolución del pase (0,5 =
  * media). `multiBounce`: AO con rebotes según el albedo. `source`: una textura de AO de afuera (por
  * ejemplo la del GTAO de la app; se lee `.r`) en vez de calcularla.
@@ -65,7 +65,7 @@ export const GI_DEFAULTS = Object.freeze({
   convergence: Object.freeze({ hysteresis: 0.6, frames: 30, localRadius: 2, localHysteresis: 0.75 }),
   sunThreshold: 1, maxLights: 4,
   quality: null, maxProbes: 1536, budgetMs: null,
-  relocation: true, classification: true, relocationRate: 0.5, minFrontface: 0.2, backfaceThreshold: 0.25, inactiveRays: 16,
+  relocation: true, classification: true, relocationRate: 0.5, minFrontface: 0.05, backfaceThreshold: 0.25, fixedRays: 32,
   contact: CONTACT_DEFAULTS,
 });
 
@@ -126,8 +126,8 @@ export function normalizeOptions(o = {}) {
   if (r.budgetMs != null) entre('budgetMs', r.budgetMs, 0.1, 1000);
   entre('relocationRate', r.relocationRate, 0, 1); entre('minFrontface', r.minFrontface, 0, 0.45);
   entre('backfaceThreshold', r.backfaceThreshold, 0, 1);
-  if (!Number.isInteger(r.inactiveRays)) throw new Error('inactiveRays tiene que ser entero');
-  entre('inactiveRays', r.inactiveRays, 1, 1024);
+  if (!Number.isInteger(r.fixedRays)) throw new Error('fixedRays tiene que ser entero');
+  entre('fixedRays', r.fixedRays, 4, 512);
   const c = r.contact;
   if (c.radius != null) entre('contact.radius', c.radius, 1e-6, Infinity);
   entre('contact.intensity', c.intensity, 0, 10); entre('contact.scale', c.scale, 0.125, 1);

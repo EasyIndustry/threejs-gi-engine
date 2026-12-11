@@ -98,3 +98,21 @@ export function boxOfPoints(pts) {
   }
   return { min, max };
 }
+
+const gcd = (/** @type {number} */ a, /** @type {number} */ b) => { while (b) [a, b] = [b, a % b]; return a; };
+
+/**
+ * En qué orden se recorren las sondas cuando se actualizan de a `probesPerFrame`: con un paso
+ * ≈ 0,618 × total (coprimo con el total), así cada tanda es una muestra pareja de toda la grilla y
+ * no una rebanada (las rebanadas cuestan distinto según cuánta geometría tengan cerca, y el
+ * presupuesto por ms oscilaría). `order[k]` = la sonda que va k-ésima; `inverse[p]` = en qué lugar
+ * va la sonda p.
+ * @param {number} total @returns {{ order: Uint32Array, inverse: Uint32Array, stride: number }}
+ */
+export function probeOrder(total) {
+  let stride = Math.max(1, Math.round(total * 0.6180339887498949));
+  while (total > 1 && gcd(stride, total) !== 1) stride++;
+  const order = new Uint32Array(total), inverse = new Uint32Array(total);
+  for (let k = 0; k < total; k++) { const p = (k * stride) % total; order[k] = p; inverse[p] = k; }
+  return { order, inverse, stride };
+}

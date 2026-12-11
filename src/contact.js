@@ -41,13 +41,13 @@ export function alchemyTerm(v, n, z, radius, beta = 0.002, eps = 0.01) {
 }
 
 /**
- * La AO de n muestras: (1 − 2σ/n Σ términos)^k, recortada a [0, 1]. σ = intensidad · radio² para
- * que no dependa de la escala de la escena.
+ * La AO de n muestras: (1 − 2σ/n Σ términos)^k, recortada a [0, 1]. Los términos van en 1/longitud,
+ * así que σ = 0,6 · intensidad · radio (no depende de la escala de la escena).
  * @param {number[]} terms @param {number} radius @param {number} [intensity] @param {number} [k]
  */
 export function alchemyAO(terms, radius, intensity = 1, k = 1) {
   const n = Math.max(terms.length, 1);
-  const s = terms.reduce((a, t) => a + t, 0) * radius * radius * intensity;
+  const s = terms.reduce((a, t) => a + t, 0) * radius * intensity * 0.6;
   return Math.max(0, Math.min(1, 1 - (2 * s) / n)) ** k;
 }
 

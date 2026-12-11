@@ -71,8 +71,10 @@ export function relocateProbe(offset, rays, spacing, { minFrontface, backfaceThr
     // adentro de algo: atravesar la cara de atrás más cercana y quedar un poco del otro lado
     full = add(offset, s.closestBack.dir, s.closestBack.t + minFrontface * 0.5);
   } else if (s.closestFront.t < minFrontface) {
-    // muy pegada: irse hacia donde hay más lugar (si eso no es hacia la misma pared)
+    // muy pegada: irse hacia donde hay más lugar si eso no es hacia la misma pared; si no,
+    // separarse derecho de la superficie más cercana
     if (dot(s.closestFront.dir, s.farthestFront.dir) <= 0.5) full = add(offset, s.farthestFront.dir, Math.min(s.farthestFront.t, minFrontface));
+    else full = add(offset, s.closestFront.dir, -(minFrontface - s.closestFront.t));
   } else {
     // nada cerca: volver de a poco al lugar de la grilla
     const len = Math.hypot(...offset);
@@ -84,7 +86,7 @@ export function relocateProbe(offset, rays, spacing, { minFrontface, backfaceThr
 
 /**
  * ¿Aporta la sonda? Adentro de algo (más de `backfaceThreshold` caras de atrás) → PROBE_INSIDE; sin
- * ninguna superficie dentro de su celda (cada eje hasta el espaciado) → PROBE_EMPTY; si no,
+ * ninguna superficie a menos de la diagonal de una celda → PROBE_EMPTY; si no,
  * PROBE_ACTIVE.
  * @param {ProbeRay[]} rays @param {Vec3} spacing @param {{ backfaceThreshold?: number }} [p]
  */
@@ -92,19 +94,42 @@ export function classifyProbe(rays, spacing, { backfaceThreshold = 0.25 } = {}) 
   const s = summarizeRays(rays);
   if (!s.count) return PROBE_ACTIVE;
   if (s.backfaceFraction > backfaceThreshold) return PROBE_INSIDE;
+  // "cerca": a menos de la diagonal de una celda (con pocos rayos, la caja exacta de la celda deja
+  // afuera paredes que están a casi un espaciado y que igual leen esta sonda)
+  const diag = Math.hypot(...spacing);
   for (const r of rays) {
     if (r.skipped || r.back || !Number.isFinite(r.t)) continue;
-    if (r.dir.every((d, a) => Math.abs(d * r.t) <= spacing[a])) return PROBE_ACTIVE;
+    if (r.t <= diag) return PROBE_ACTIVE;
   }
   return PROBE_EMPTY;
 }
 
 /**
- * Qué rayos traza una sonda apagada: uno de cada `stride` de la espiral de Fibonacci (repartidos
- * por toda la esfera; los primeros K de la espiral se juntarían en un polo).
- * @param {number} i @param {number} rays @param {number} inactiveRays
+ * Cuántos rayos fijos (sin girar) tira cada sonda: los primeros de cada cuadro. Con ellos se
+ * reubica y se clasifica (siempre las mismas direcciones: la reubicación llega a un punto quieto en
+ * vez de temblar con el ruido), y son los únicos que tiran las sondas apagadas. Como mucho la
+ * mitad de los rayos.
+ * @param {number} rays @param {number} fixed
  */
-export function tracedWhenInactive(i, rays, inactiveRays) {
-  const stride = Math.max(1, Math.floor(rays / Math.max(1, inactiveRays)));
-  return i % stride === 0;
+export function fixedRayCount(rays, fixed) {
+  return Math.max(1, Math.min(fixed, Math.floor(rays / 2)));
+}
+
+/**
+ * La dirección del rayo i de este cuadro: los `fixed` primeros, una espiral de Fibonacci de
+ * `fixed` puntos sin girar; el resto, una de `rays - fixed` puntos girada con `rotation` (cuadro a
+ * cuadro cambia).
+ * @param {number} i @param {number} rays @param {number} fixed @param {(d: Vec3) => Vec3} rotation
+ * @returns {Vec3}
+ */
+export function rayDirection(i, rays, fixed, rotation) {
+  if (i < fixed) return fibonacci(i, fixed);
+  return rotation(fibonacci(i - fixed, rays - fixed));
+}
+
+/** @param {number} i @param {number} n @returns {Vec3} */
+function fibonacci(i, n) {
+  const phi = 2 * Math.PI * ((i * 0.6180339887498949) % 1);
+  const cosT = 1 - (2 * i + 1) / n, sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+  return [Math.cos(phi) * sinT, Math.sin(phi) * sinT, cosT];
 }

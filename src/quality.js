@@ -11,7 +11,7 @@
  * @type {Readonly<Record<Quality, Readonly<{ maxProbes: number, raysPerProbe: number, irradianceResolution: number, distanceResolution: number, probesPerFrame: number | null, hysteresis: number, budgetMs: number | null }>>>}
  */
 export const QUALITY_PRESETS = Object.freeze({
-  baja: Object.freeze({ maxProbes: 512, raysPerProbe: 64, irradianceResolution: 6, distanceResolution: 14, probesPerFrame: null, hysteresis: 0.96, budgetMs: 2 }),
+  baja: Object.freeze({ maxProbes: 512, raysPerProbe: 64, irradianceResolution: 6, distanceResolution: 14, probesPerFrame: null, hysteresis: 0.96, budgetMs: 3 }),
   media: Object.freeze({ maxProbes: 1536, raysPerProbe: 128, irradianceResolution: 8, distanceResolution: 16, probesPerFrame: null, hysteresis: 0.97, budgetMs: 4 }),
   alta: Object.freeze({ maxProbes: 3456, raysPerProbe: 192, irradianceResolution: 12, distanceResolution: 24, probesPerFrame: 1152, hysteresis: 0.97, budgetMs: 6 }),
   ultra: Object.freeze({ maxProbes: 6912, raysPerProbe: 256, irradianceResolution: 16, distanceResolution: 32, probesPerFrame: 1152, hysteresis: 0.975, budgetMs: 10 }),

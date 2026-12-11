@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
   QUALITY_PRESETS, resolutionForProbeCount, normalizeOptions, mergeOptions, qualityOptions, GI_DEFAULTS,
   adjustProbesPerFrame, ema,
-  summarizeRays, relocateProbe, classifyProbe, offsetAllowed, tracedWhenInactive, PROBE_ACTIVE, PROBE_EMPTY, PROBE_INSIDE,
+  summarizeRays, relocateProbe, classifyProbe, offsetAllowed, fixedRayCount, rayDirection, randomRotation, rotate, PROBE_ACTIVE, PROBE_EMPTY, PROBE_INSIDE,
   multiBounceAO, contactSample, alchemyTerm, alchemyAO, depthWeight, projectedRadius,
-  fibonacciDirection,
+  fibonacciDirection, seededRandom, probeOrder,
 } from '../src/index.js';
 
 test('presets: crecen de baja a ultra y respetan los límites pedidos', () => {
@@ -76,8 +76,8 @@ test('presupuesto: proporcional, acotado, con banda muerta y entre min y total',
 const fib = (n) => Array.from({ length: n }, (_, i) => fibonacciDirection(i, n));
 
 /** Los rayos de una sonda en `pos` dentro de una sala-caja [0,L]³ con una caja maciza [a,b]³ adentro. */
-function rayosEnCaja(pos, { L = 4, solido = null, n = 256 } = {}) {
-  return fib(n).map((dir) => {
+function rayosEnCaja(pos, { L = 4, solido = null, n = 256, dirs = fib(n) } = {}) {
+  return dirs.map((dir) => {
     let best = Infinity, back = false;
     // las paredes de la sala (de adentro: caras de frente)
     for (let a = 0; a < 3; a++) {
@@ -137,12 +137,24 @@ test('clasificación: vacía si no hay superficies en la celda; los rayos sin tr
   assert.equal(classifyProbe(rayosEnCaja([5, 5, 5], { L: 10 }), spacing), PROBE_EMPTY);
   assert.equal(classifyProbe(fib(64).map((dir) => ({ dir, t: Infinity })), spacing), PROBE_EMPTY);
   assert.equal(classifyProbe(rayosEnCaja([0.5, 5, 5], { L: 10 }), spacing), PROBE_ACTIVE);
-  const r = rayosEnCaja([0.5, 5, 5], { L: 10 }).map((x, i) => ({ ...x, skipped: !tracedWhenInactive(i, 256, 16) }));
-  assert.equal(r.filter((x) => !x.skipped).length, 16);
+  // una sonda apagada tira solo los fijos (16 de 256 + 240 sin trazar): alcanza para prenderse
+  const F = fixedRayCount(256, 16), dirs = Array.from({ length: 256 }, (_, i) => rayDirection(i, 256, F, (d) => d));
+  const r = rayosEnCaja([0.5, 5, 5], { L: 10, dirs }).map((x, i) => ({ ...x, skipped: i >= F }));
   assert.equal(classifyProbe(r, spacing), PROBE_ACTIVE);
-  // el subconjunto de una sonda apagada cubre los dos hemisferios
-  const zs = r.filter((x) => !x.skipped).map((x) => x.dir[2]);
-  assert.ok(Math.max(...zs) > 0.5 && Math.min(...zs) < -0.5);
+  assert.equal(classifyProbe(rayosEnCaja([5, 5, 5], { L: 10, dirs }).map((x, i) => ({ ...x, skipped: i >= F })), spacing), PROBE_EMPTY);
+});
+
+test('rayos fijos: los primeros no giran y cubren la esfera; el resto gira', () => {
+  assert.equal(fixedRayCount(128, 32), 32); assert.equal(fixedRayCount(32, 32), 16);
+  const R = randomRotation(seededRandom(3)), rot = (d) => rotate(R, d);
+  const F = fixedRayCount(128, 32);
+  const fijos = Array.from({ length: F }, (_, i) => rayDirection(i, 128, F, rot));
+  const otraVez = Array.from({ length: F }, (_, i) => rayDirection(i, 128, F, (d) => rotate(randomRotation(seededRandom(9)), d)));
+  assert.deepEqual(fijos, otraVez);
+  for (const a of [0, 1, 2]) { const v = fijos.map((d) => d[a]); assert.ok(Math.max(...v) > 0.6 && Math.min(...v) < -0.6, `eje ${a}`); }
+  assert.ok(Math.abs(fijos.reduce((s, d) => s + d[2], 0)) / F < 0.05, 'parejos');
+  const girado = rayDirection(F + 3, 128, F, rot);
+  assert.ok(Math.abs(Math.hypot(...girado) - 1) < 1e-9);
 });
 
 test('contacto: multirrebote, núcleo, término de Alchemy, pesos', () => {
@@ -161,4 +173,17 @@ test('contacto: multirrebote, núcleo, término de Alchemy, pesos', () => {
   assert.ok(alchemyAO([5, 5, 5], 0.5) < 1);
   assert.ok(depthWeight(2, 2) === 1 && depthWeight(2, 3) < 0.01);
   assert.ok(Math.abs(projectedRadius(1, 2, 1, 100) - 25) < 1e-9);
+});
+
+test('orden de las sondas: biyección, y cada tanda cubre toda la grilla', () => {
+  for (const total of [1, 2, 7, 432, 1445, 6728]) {
+    const { order, inverse } = probeOrder(total);
+    const vistas = new Set(order);
+    assert.equal(vistas.size, total);
+    for (let k = 0; k < total; k++) assert.equal(inverse[order[k]], k);
+  }
+  // una tanda de 1/16 de la grilla cae en todas las dieciseisavas partes
+  const total = 6728, n = total / 16 | 0, { order } = probeOrder(total);
+  const partes = new Set(Array.from(order.slice(0, n), (p) => Math.floor((p / total) * 16)));
+  assert.equal(partes.size, 16);
 });
