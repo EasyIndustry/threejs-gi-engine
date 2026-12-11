@@ -624,7 +624,7 @@ void main() {
 		float fall = max( 0.0, 1.0 - vv / ( radius * radius ) );
 		sum += max( 0.0, dot( v, N ) - 0.002 * z ) / ( vv + 0.01 * radius * radius ) * fall;
 	}
-	float ao = clamp( 1.0 - 2.0 * sum * radius * intensity * 0.6 / float( samples ), 0.0, 1.0 );
+	float ao = clamp( 1.0 - 2.0 * sum * radius * intensity * 1.5 / float( samples ), 0.0, 1.0 );
 	giOut = vec4( ao, z, 0.0, 1.0 );
 }
 `;
