@@ -71,7 +71,7 @@ export function createGI(opts) {
   /** @type {any} */ let dinamica = null;
   /** @type {MeshBVH | null} */ let bvhD = null;
   /** @type {any[]} */ let luces = [];
-  /** @type {Map<any, { m: Float32Array, c: string }>} */ const vistos = new Map();
+  /** @type {Map<any, { m: Float64Array, c: string }>} */ const vistos = new Map();
 
   // ---------- pases a pantalla completa ----------
   const camara = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -193,7 +193,7 @@ export function createGI(opts) {
     shared.giTotal.value = grid.count;
     stats.probes = grid.count;
     crearAtlas(); crearRayos();
-    offset = 0; primeraVuelta = grid.count; frame = 0;
+    offset = 0; primeraVuelta = grid.count;
     if (debugMesh) armarDebug();
   }
 
@@ -216,7 +216,7 @@ export function createGI(opts) {
     albD.updateFrom(dinamica.albedo); emiD.updateFrom(dinamica.emissive);
     stats.trianglesDynamic = dinamica.triangles;
     vistos.clear();
-    for (const part of dinamica.parts) vistos.set(part.mesh, { m: new Float32Array(part.mesh.matrixWorld.elements), c: firmaMaterial(part.mesh) });
+    for (const part of dinamica.parts) vistos.set(part.mesh, { m: new Float64Array(part.mesh.matrixWorld.elements), c: firmaMaterial(part.mesh) });
   }
 
   function rebuild() {
@@ -277,7 +277,7 @@ export function createGI(opts) {
 
   /** @type {Map<any, string>} */ const lucesAntes = new Map();
   function aplicarLuces() {
-    const s = new THREE.Sphere(), sc = new THREE.Vector3();
+    const s = new THREE.Sphere();
     let n = 0;
     for (const m of luces) {
       if (n >= o.maxLights) break;
@@ -286,7 +286,6 @@ export function createGI(opts) {
       const e = mats.reduce((acc, x) => { const c = materialColors(THREE, x).emissive; return acc.map((v, a) => Math.max(v, c[a])); }, [0, 0, 0]);
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
       s.copy(m.geometry.boundingSphere).applyMatrix4(m.matrixWorld);
-      m.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), sc);
       const encendida = vis && Math.max(...e) > 0;
       const firma = encendida ? [...s.center.toArray(), s.radius, ...e].map((v) => v.toFixed(4)).join(',') : 'off';
       const antes = lucesAntes.get(m);
@@ -315,7 +314,7 @@ export function createGI(opts) {
       if (distinta) {
         // cerca de donde estaba y de donde está ahora, la histéresis baja (se olvida más rápido)
         if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
-        const rad = (/** @type {Float32Array | number[]} */ mat) => { esfera.copy(m.geometry.boundingSphere).applyMatrix4(new THREE.Matrix4().fromArray(mat)); return { center: esfera.center.clone(), radius: esfera.radius }; };
+        const rad = (/** @type {ArrayLike<number>} */ mat) => { esfera.copy(m.geometry.boundingSphere).applyMatrix4(new THREE.Matrix4().fromArray(mat)); return { center: esfera.center.clone(), radius: esfera.radius }; };
         const extra = o.convergence.localRadius * Math.max(...grid.spacing);
         for (const s of [rad(v.m), rad(e)]) agregarCambio(s.center, s.radius + extra);
         v.m.set(e); movio = true;
