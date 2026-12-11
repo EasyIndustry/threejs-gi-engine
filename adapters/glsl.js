@@ -16,6 +16,7 @@ uniform float giBias;
 uniform float giMaxDist;
 uniform float giIntensity;
 uniform float giEnabled;
+uniform sampler2D giProbes;   // por sonda: xyz corrimiento (reubicación), w estado (1 prendida, 0,5 vacía, 0 adentro)
 
 vec2 giSignNotZero( vec2 v ) { return vec2( v.x >= 0.0 ? 1.0 : - 1.0, v.y >= 0.0 ? 1.0 : - 1.0 ); }
 
@@ -37,6 +38,11 @@ vec2 giAtlasUV( int p, vec3 dir, vec4 atlas ) {
 	return ( o + 1.0 + ( giOctEncode( dir ) * 0.5 + 0.5 ) * atlas.y ) / atlas.zw;
 }
 
+ivec3 giProbeCoord( int p ) { return ivec3( p % giRes.x, ( p / giRes.x ) % giRes.y, p / ( giRes.x * giRes.y ) ); }
+vec4 giProbeData( int p ) { return texelFetch( giProbes, ivec2( p % giRes.x, p / giRes.x ), 0 ); }
+// dónde está la sonda: su lugar en la grilla más el corrimiento de la reubicación
+vec3 giProbePos( int p ) { return giOrigin + vec3( giProbeCoord( p ) ) * giSpacing + giProbeData( p ).xyz; }
+
 // La irradiancia (sobre π) que llega a un punto P de normal N, vista desde V (dirección del punto
 // hacia quien mira): las 8 sondas de la celda con pesos trilineal × dirección × Chebyshev.
 vec3 giIrradiance( vec3 P, vec3 N, vec3 V ) {
@@ -52,7 +58,8 @@ vec3 giIrradiance( vec3 P, vec3 N, vec3 V ) {
 		ivec3 off = ivec3( i & 1, ( i >> 1 ) & 1, ( i >> 2 ) & 1 );
 		ivec3 c = base + off;
 		int p = c.x + giRes.x * ( c.y + giRes.y * c.z );
-		vec3 pp = giOrigin + vec3( c ) * sp;
+		vec4 pd = giProbeData( p );
+		vec3 pp = giOrigin + vec3( c ) * sp + pd.xyz;   // la posición reubicada (los pesos trilineales siguen en la grilla)
 		vec3 dirToProbe = normalize( pp - P );
 		vec3 tri = mix( 1.0 - alpha, alpha, vec3( off ) );
 		float t = ( dot( dirToProbe, N ) + 1.0 ) * 0.5;
@@ -72,6 +79,7 @@ vec3 giIrradiance( vec3 P, vec3 N, vec3 V ) {
 		#endif
 		w = max( w, 1e-6 );
 		if ( w < 0.2 ) w *= w * w * 25.0;
+		if ( pd.w < 0.75 ) w *= 1e-3;   // apagada: solo cuenta si las 8 lo están
 		w *= tri.x * tri.y * tri.z;
 		sum += w * texture( giIrr, giAtlasUV( p, N, giIrrAtlas ) ).rgb;
 		wsum += w;
@@ -84,6 +92,41 @@ vec3 giIrradiance( vec3 P, vec3 N, vec3 V ) {
 }
 `;
 
+/** El contacto (AO en pantalla) en los materiales: va con GI_PARS en los materiales parchados. */
+export const CONTACT_PARS = /* glsl */`
+uniform sampler2D giContact;     // r: AO, g: profundidad de vista (lo del motor) o r: AO (de afuera)
+uniform vec4 giContactSize;      // xy: tamaño del dibujo, zw: tamaño de la textura de AO
+uniform float giContactMode;     // 0 apagado, 1 el del motor (subida bilateral), 2 una textura de afuera
+uniform float giContactStrength;
+uniform float giContactMB;       // AO con rebotes según el albedo
+
+float giContactAO( float viewZ ) {
+	vec2 uv = gl_FragCoord.xy / giContactSize.xy;
+	if ( giContactMode > 1.5 ) return texture( giContact, uv ).r;
+	// subida bilateral: los 4 texeles de media resolución, pesados por parecido de profundidad
+	vec2 tc = uv * giContactSize.zw - 0.5;
+	ivec2 b = ivec2( floor( tc ) );
+	vec2 f = tc - vec2( b );
+	ivec2 hi = ivec2( giContactSize.zw ) - 1;
+	float s = 0.0, ws = 0.0;
+	for ( int i = 0; i < 4; i ++ ) {
+		ivec2 o = ivec2( i & 1, i >> 1 );
+		vec2 t = texelFetch( giContact, clamp( b + o, ivec2( 0 ), hi ), 0 ).rg;
+		float wb = ( o.x == 1 ? f.x : 1.0 - f.x ) * ( o.y == 1 ? f.y : 1.0 - f.y );
+		float dz = abs( t.g - viewZ ) / max( viewZ, 1e-4 );
+		float w = wb * ( exp( - dz * dz * 256.0 ) + 1e-4 );
+		s += w * t.r; ws += w;
+	}
+	return ws > 0.0 ? s / ws : 1.0;
+}
+
+// Jimenez et al. 2016: la AO con rebotes (src/contact.js multiBounceAO)
+vec3 giMultiBounce( float ao, vec3 albedo ) {
+	vec3 a = 2.0404 * albedo - 0.3324, b = - 4.7951 * albedo + 0.6417, c = 2.7552 * albedo + 0.6903;
+	return max( vec3( ao ), ( ( ao * a + b ) * ao + c ) * ao );
+}
+`;
+
 /** Lo que se agrega en los materiales estándar, después de `#include <lights_fragment_maps>`. */
 export const GI_APPLY = /* glsl */`
 #if defined( RE_IndirectDiffuse )
@@ -92,18 +135,21 @@ export const GI_APPLY = /* glsl */`
 		vec3 giWN = normalize( inverseTransformDirection( geometryNormal, viewMatrix ) );
 		vec3 giWV = isOrthographic ? normalize( inverseTransformDirection( vec3( 0.0, 0.0, 1.0 ), viewMatrix ) ) : normalize( cameraPosition - giWP );
 		irradiance += giIntensity * PI * giIrradiance( giWP, giWN, giWV );
+		if ( giContactMode > 0.5 && giContactStrength > 0.0 ) {
+			// el contacto modula toda la luz indirecta difusa (grilla + ambiente), no la directa
+			float giAO = mix( 1.0, giContactAO( - geometryPosition.z ), giContactStrength );
+			irradiance *= giContactMB > 0.5 ? giMultiBounce( giAO, material.diffuseColor ) : vec3( giAO );
+		}
 	}
 #endif
 `;
 
-/** Una dirección de la espiral de Fibonacci esférica (igual que src/sampling.js). */
-const FIBONACCI = /* glsl */`
-vec3 giFibonacci( int i, int n ) {
-	float phi = 6.283185307179586 * fract( float( i ) * 0.6180339887498949 );
-	float cosT = 1.0 - ( 2.0 * float( i ) + 1.0 ) / float( n );
-	float sinT = sqrt( max( 0.0, 1.0 - cosT * cosT ) );
-	return vec3( cos( phi ) * sinT, sin( phi ) * sinT, cosT );
-}
+/** El orden en que se recorren las sondas (src/grid.js probeOrder), en dos texturas de 4096 de ancho. */
+const ORDER = /* glsl */`
+uniform sampler2D giOrder;     // k → sonda
+uniform sampler2D giOrderInv;  // sonda → k
+int giOrderAt( int k ) { return int( texelFetch( giOrder, ivec2( k % 4096, k / 4096 ), 0 ).r ); }
+int giOrderOf( int p ) { return int( texelFetch( giOrderInv, ivec2( p % 4096, p / 4096 ), 0 ).r ); }
 `;
 
 const VERT = /* glsl */`void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }`;
@@ -125,17 +171,19 @@ precision highp usampler2D;
 ${shaderStructs}
 ${shaderIntersectFunction}
 ${GI_PARS}
-${FIBONACCI}
 uniform BVH bvhS;
 uniform BVH bvhD;
 uniform sampler2D albedoS;
 uniform sampler2D emissiveS;
 uniform sampler2D albedoD;
 uniform sampler2D emissiveD;
-uniform mat3 giRotation;
+uniform sampler2D giDirs;   // la dirección (girada) de cada rayo de este cuadro
 uniform int giRays;
 uniform int giOffset;
 uniform int giTotal;
+${ORDER}
+uniform int giFixed;   // los primeros giFixed rayos no giran; las sondas apagadas (si se clasifica) tiran solo esos
+uniform float giClassifyOn;
 uniform vec3 sunDir;
 uniform vec3 sunColor;
 uniform vec3 skyTop;
@@ -194,9 +242,14 @@ float giSphereOmega( float r, float d ) {
 
 void main() {
 	ivec2 px = ivec2( gl_FragCoord.xy );
-	int p = ( giOffset + px.y ) % giTotal;
-	ivec3 c = ivec3( p % giRes.x, ( p / giRes.x ) % giRes.y, p / ( giRes.x * giRes.y ) );
-	vec3 origin = giOrigin + vec3( c ) * giSpacing;
+	int p = giOrderAt( ( giOffset + px.y ) % giTotal );
+	vec4 pd = giProbeData( p );
+	vec3 origin = giOrigin + vec3( giProbeCoord( p ) ) * giSpacing + pd.xyz;
+	if ( giClassifyOn > 0.5 && pd.w < 0.75 && px.x < giRays && px.x >= giFixed ) {
+		// sonda apagada: este rayo no se traza (r < 0 lo marca para la mezcla y la reubicación)
+		giOut = vec4( - 1.0, 0.0, 0.0, 1e30 );
+		return;
+	}
 
 	if ( px.x >= giRays ) {
 		// visibilidad de la luz j desde la sonda
@@ -215,7 +268,7 @@ void main() {
 		return;
 	}
 
-	vec3 rd = normalize( giRotation * giFibonacci( px.x, giRays ) );
+	vec3 rd = texelFetch( giDirs, ivec2( px.x, 0 ), 0 ).xyz;
 	float t; vec3 n; vec4 albedo; vec3 emissive; float side;
 	if ( ! giTrace( origin, rd, t, n, albedo, emissive, side ) ) {
 		giOut = vec4( giSky( rd ), 1e30 );
@@ -257,9 +310,10 @@ uniform int giTotal;
 uniform int giOffset;
 uniform int giCount;
 uniform int giRays;
-uniform mat3 giRotation;
+uniform sampler2D giDirs;
 uniform sampler2D giRaysTex;
 uniform sampler2D giPrev;
+${ORDER}
 uniform float giHyst;
 uniform float giFirst;
 uniform vec4 giChanges[ 8 ];   // xyz centro, w radio: cerca de lo que cambió la histéresis baja
@@ -280,13 +334,12 @@ bool giAtlasTexel( vec4 atlas, out int p, out int row, out vec3 n ) {
 	else if ( by ) l = ivec2( ult - l.x, l.y == 0 ? 1 : R );
 	else if ( bx ) l = ivec2( l.x == 0 ? 1 : R, ult - l.y );
 	n = giOctDecode( ( ( vec2( l - 1 ) + 0.5 ) / float( R ) ) * 2.0 - 1.0 );
-	row = ( p - giOffset + giTotal ) % giTotal;
+	row = ( giOrderOf( p ) - giOffset + giTotal ) % giTotal;
 	return true;
 }
 
 float giProbeHyst( int p, float h ) {
-	ivec3 c = ivec3( p % giRes.x, ( p / giRes.x ) % giRes.y, p / ( giRes.x * giRes.y ) );
-	vec3 pos = giOrigin + vec3( c ) * giSpacing;
+	vec3 pos = giProbePos( p );
 	for ( int i = 0; i < 8; i ++ ) {
 		if ( i >= giNumChanges ) break;
 		if ( distance( pos, giChanges[ i ].xyz ) < giChanges[ i ].w ) h = min( h, giLocalHyst );
@@ -302,7 +355,6 @@ precision highp float;
 precision highp int;
 #define MAX_LIGHTS ${Math.max(1, maxLights)}
 ${GI_PARS}
-${FIBONACCI}
 ${ATLAS_TEXEL}
 uniform int numLights;
 uniform vec4 lightPos[ MAX_LIGHTS ];
@@ -323,16 +375,16 @@ void main() {
 	float wsum = 0.0;
 	for ( int r = 0; r < 1024; r ++ ) {
 		if ( r >= giRays ) break;
+		vec3 dir = texelFetch( giDirs, ivec2( r, 0 ), 0 ).xyz;
+		float w = dot( n, dir );
+		if ( w <= 0.0 ) continue;
 		vec4 s = texelFetch( giRaysTex, ivec2( r, row ), 0 );
-		if ( s.a < 0.0 ) continue; // cara de atrás: no cuenta para la luz
-		vec3 dir = giRotation * giFibonacci( r, giRays );
-		float w = max( 0.0, dot( n, dir ) );
+		if ( s.a < 0.0 || s.r < 0.0 ) continue; // cara de atrás o rayo no trazado: no cuenta
 		sum += w * s.rgb;
 		wsum += w;
 	}
 	vec3 irr = wsum > 1e-4 ? sum / wsum : vec3( 0.0 );
-	ivec3 c = ivec3( p % giRes.x, ( p / giRes.x ) % giRes.y, p / ( giRes.x * giRes.y ) );
-	vec3 pos = giOrigin + vec3( c ) * giSpacing;
+	vec3 pos = giProbePos( p );
 	for ( int j = 0; j < MAX_LIGHTS; j ++ ) {
 		if ( j >= numLights ) break;
 		float vis = texelFetch( giRaysTex, ivec2( giRays + j, row ), 0 ).r;
@@ -354,9 +406,9 @@ export const BLEND_DISTANCE_FRAGMENT = /* glsl */`
 precision highp float;
 precision highp int;
 ${GI_PARS}
-${FIBONACCI}
 ${ATLAS_TEXEL}
 uniform float giSharpness;
+uniform float giDistCos;   // por debajo de este coseno el peso cos^sharpness es despreciable: ni se lee
 out vec4 giOut;
 void main() {
 	int p, row; vec3 n;
@@ -367,9 +419,13 @@ void main() {
 	float wsum = 0.0;
 	for ( int r = 0; r < 1024; r ++ ) {
 		if ( r >= giRays ) break;
-		float t = texelFetch( giRaysTex, ivec2( r, row ), 0 ).a;
-		vec3 dir = giRotation * giFibonacci( r, giRays );
-		float w = pow( max( 0.0, dot( n, dir ) ), giSharpness );
+		vec3 dir = texelFetch( giDirs, ivec2( r, 0 ), 0 ).xyz;
+		float cs = dot( n, dir );
+		if ( cs < giDistCos ) continue;
+		vec4 s = texelFetch( giRaysTex, ivec2( r, row ), 0 );
+		if ( s.r < 0.0 ) continue;
+		float t = s.a;
+		float w = pow( cs, giSharpness );
 		float d = min( abs( t ), giMaxDist ) / giMaxDist;
 		sum += w * vec2( d, d * d );
 		wsum += w;
@@ -407,30 +463,189 @@ void main() {
 
 /** Las sondas como esferitas que muestran su irradiancia por normal (debug). */
 export const PROBE_VERT = /* glsl */`
-uniform vec3 giOrigin2;
-uniform vec3 giSpacing2;
-uniform ivec3 giRes2;
+${GI_PARS}
 uniform float giRadius;
 flat out int vProbe;
+flat out float vState;
+flat out float vMoved;
 out vec3 vN;
 void main() {
 	int p = gl_InstanceID;
-	ivec3 c = ivec3( p % giRes2.x, ( p / giRes2.x ) % giRes2.y, p / ( giRes2.x * giRes2.y ) );
-	vec3 center = giOrigin2 + vec3( c ) * giSpacing2;
+	vec4 pd = giProbeData( p );
+	vec3 center = giOrigin + vec3( giProbeCoord( p ) ) * giSpacing + pd.xyz;
+	float minS = min( giSpacing.x, min( giSpacing.y, giSpacing.z ) );
 	vProbe = p;
+	vState = pd.w;
+	vMoved = length( pd.xyz ) > 0.02 * minS ? 1.0 : 0.0;
 	vN = normal;
-	gl_Position = projectionMatrix * viewMatrix * vec4( center + position * giRadius, 1.0 );
+	float r = giRadius * ( pd.w < 0.75 ? 0.5 : 1.0 );
+	gl_Position = projectionMatrix * viewMatrix * vec4( center + position * r, 1.0 );
 }
 `;
 
 export const PROBE_FRAG = /* glsl */`
 ${GI_PARS}
+uniform float giDebugStates;
 flat in int vProbe;
+flat in float vState;
+flat in float vMoved;
 in vec3 vN;
 void main() {
 	vec3 e = texture( giIrr, giAtlasUV( vProbe, normalize( vN ), giIrrAtlas ) ).rgb * giIntensity;
+	if ( giDebugStates > 0.5 ) {
+		// apagadas: chiquitas, gris (vacía) o bordó (adentro de algo); reubicadas: casquete magenta abajo
+		if ( vState < 0.25 ) e = vec3( 0.25, 0.02, 0.02 );
+		else if ( vState < 0.75 ) e = vec3( 0.06 );
+		else if ( vMoved > 0.5 && vN.y < - 0.2 ) e = vec3( 1.0, 0.0, 0.8 );
+	}
 	gl_FragColor = vec4( e, 1.0 );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
+}
+`;
+
+/**
+ * Reubicación y clasificación (src/relocation.js es la referencia probada): por cada sonda que se
+ * trazó este cuadro, con sus rayos, el corrimiento nuevo (xyz) y el estado (w). Las demás copian.
+ * La textura es de nx × (ny·nz) texeles.
+ */
+export const PROBE_UPDATE_FRAGMENT = /* glsl */`
+precision highp float;
+precision highp int;
+${GI_PARS}
+uniform int giTotal;
+uniform int giOffset;
+uniform int giCount;
+uniform int giRays;
+uniform sampler2D giDirs;
+uniform sampler2D giRaysTex;
+uniform sampler2D giPrevProbes;
+${ORDER}
+uniform int giFixed;
+uniform float giRelocate;
+uniform float giClassify;
+uniform float giMinFront;     // unidades de la escena
+uniform float giBackThr;
+uniform float giRate;
+out vec4 giOut;
+
+void main() {
+	ivec2 px = ivec2( gl_FragCoord.xy );
+	int p = px.x + px.y * giRes.x;
+	vec4 prev = texelFetch( giPrevProbes, px, 0 );
+	if ( p >= giTotal ) { giOut = prev; return; }
+	int row = ( giOrderOf( p ) - giOffset + giTotal ) % giTotal;
+	if ( row >= giCount ) { giOut = prev; return; }
+	int n = 0, back = 0;
+	float cbT = 1e30, cfT = 1e30, ffT = - 1.0;
+	vec3 cbD = vec3( 0.0 ), cfD = vec3( 0.0 ), ffD = vec3( 0.0 );
+	bool near = false;
+	// solo los rayos fijos (siempre las mismas direcciones): así la sonda llega a un lugar y se queda
+	for ( int r = 0; r < 512; r ++ ) {
+		if ( r >= giFixed ) break;
+		vec4 s = texelFetch( giRaysTex, ivec2( r, row ), 0 );
+		if ( s.r < 0.0 ) continue;   // no trazado
+		vec3 dir = texelFetch( giDirs, ivec2( r, 0 ), 0 ).xyz;
+		n ++;
+		if ( s.a < 0.0 ) {
+			back ++;
+			float t = - s.a * 5.0;   // el trazado guarda -t·0,2 en las caras de atrás
+			if ( t < cbT ) { cbT = t; cbD = dir; }
+			continue;
+		}
+		float t = min( s.a, 1e4 );
+		if ( t < cfT ) { cfT = t; cfD = dir; }
+		if ( t > ffT ) { ffT = t; ffD = dir; }
+		if ( s.a < 1e29 && t <= length( giSpacing ) ) near = true;
+	}
+	if ( n == 0 ) { giOut = prev; return; }
+	float frac = float( back ) / float( n );
+	vec3 off = prev.xyz;
+	if ( giRelocate > 0.5 ) {
+		vec3 full = off;
+		if ( frac > giBackThr ) full = off + cbD * ( cbT + giMinFront * 0.5 );
+		else if ( cfT < giMinFront ) full = dot( cfD, ffD ) <= 0.5 ? off + ffD * min( ffT, giMinFront ) : off - cfD * ( giMinFront - cfT );
+		else {
+			float len = length( off );
+			if ( len > 0.0 ) full = off - off * ( min( cfT - giMinFront, len ) / len );
+		}
+		vec3 next = off + ( full - off ) * giRate;
+		vec3 nn = next / giSpacing;
+		if ( dot( nn, nn ) < 0.2025 ) off = next;
+	} else off = vec3( 0.0 );
+	float state = 1.0;
+	if ( giClassify > 0.5 ) state = frac > giBackThr ? 0.0 : ( near ? 1.0 : 0.5 );
+	giOut = vec4( off, state );
+}
+`;
+
+/** El AO de contacto (Alchemy, src/contact.js) a media resolución desde normales y profundidad. */
+export const CONTACT_AO_FRAGMENT = /* glsl */`
+precision highp float;
+uniform sampler2D tNormal;
+uniform sampler2D tDepth;
+uniform mat4 projInv;
+uniform float projY;
+uniform vec2 size;
+uniform float radius;
+uniform float intensity;
+uniform int samples;
+uniform float frameJitter;
+out vec4 giOut;
+
+vec3 viewPos( vec2 uv, float d ) {
+	vec4 v = projInv * vec4( vec3( uv, d ) * 2.0 - 1.0, 1.0 );
+	return v.xyz / v.w;
+}
+
+void main() {
+	vec2 uv = gl_FragCoord.xy / size;
+	float d = texelFetch( tDepth, ivec2( gl_FragCoord.xy ), 0 ).r;
+	if ( d >= 1.0 ) { giOut = vec4( 1.0, 1e6, 0.0, 1.0 ); return; }
+	vec3 P = viewPos( uv, d );
+	vec3 N = normalize( texelFetch( tNormal, ivec2( gl_FragCoord.xy ), 0 ).rgb * 2.0 - 1.0 );
+	float z = - P.z;
+	float rpx = radius * projY * size.y * 0.5 / max( z, 1e-6 );
+	if ( rpx < 1.0 ) { giOut = vec4( 1.0, z, 0.0, 1.0 ); return; }
+	rpx = min( rpx, size.y * 0.25 );
+	// ruido por píxel (interleaved gradient noise): el blur lo limpia
+	float ang = 6.283185307 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + frameJitter );
+	float sum = 0.0;
+	for ( int k = 0; k < 64; k ++ ) {
+		if ( k >= samples ) break;
+		float rr = ( float( k ) + 0.5 ) / float( samples );
+		float a = ang + 6.283185307 * 7.0 * rr;
+		vec2 suv = uv + vec2( cos( a ), sin( a ) ) * rr * rpx / size;
+		if ( any( lessThan( suv, vec2( 0.0 ) ) ) || any( greaterThan( suv, vec2( 1.0 ) ) ) ) continue;
+		float sd = texture( tDepth, suv ).r;
+		if ( sd >= 1.0 ) continue;
+		vec3 v = viewPos( suv, sd ) - P;
+		float vv = dot( v, v );
+		float fall = max( 0.0, 1.0 - vv / ( radius * radius ) );
+		sum += max( 0.0, dot( v, N ) - 0.002 * z ) / ( vv + 0.01 * radius * radius ) * fall;
+	}
+	float ao = clamp( 1.0 - 2.0 * sum * radius * intensity * 0.6 / float( samples ), 0.0, 1.0 );
+	giOut = vec4( ao, z, 0.0, 1.0 );
+}
+`;
+
+/** Blur bilateral separable (9 muestras, pesadas por profundidad) del AO de contacto. */
+export const CONTACT_BLUR_FRAGMENT = /* glsl */`
+precision highp float;
+uniform sampler2D tAO;
+uniform ivec2 dir;
+out vec4 giOut;
+void main() {
+	ivec2 px = ivec2( gl_FragCoord.xy );
+	ivec2 hi = textureSize( tAO, 0 ) - 1;
+	vec2 c = texelFetch( tAO, px, 0 ).rg;
+	float s = 0.0, ws = 0.0;
+	for ( int i = - 4; i <= 4; i ++ ) {
+		vec2 t = texelFetch( tAO, clamp( px + dir * i, ivec2( 0 ), hi ), 0 ).rg;
+		float dz = abs( t.g - c.g ) / max( c.g, 1e-4 );
+		float w = exp( - float( i * i ) / 12.0 ) * exp( - dz * dz * 256.0 );
+		s += w * t.r; ws += w;
+	}
+	giOut = vec4( s / ws, c.g, 0.0, 1.0 );
 }
 `;
