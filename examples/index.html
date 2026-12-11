@@ -187,6 +187,8 @@
     $('rays').addEventListener('change', (e) => gi.set({ raysPerProbe: +e.target.value }));
     $('ppf').addEventListener('change', (e) => gi.set({ probesPerFrame: +e.target.value || null }));
     $('gk').addEventListener('input', (e) => { gi.set({ intensity: +e.target.value }); $('gkv').textContent = (+e.target.value).toFixed(2); });
+    $('rays').value = String(gi.options.raysPerProbe); $('ppf').value = String(gi.options.probesPerFrame ?? 0);
+    if ($('ppf').value === '') { const op = document.createElement('option'); op.textContent = String(gi.options.probesPerFrame); $('ppf').append(op); $('ppf').value = op.textContent; }
     $('hyv').textContent = '0.970'; $('gkv').textContent = '1.00';
     ponerSol(); ponerLampara();
 
@@ -212,7 +214,7 @@
     });
     renderer.domElement.addEventListener('pointerup', () => { agarrado = null; controls.enabled = true; });
 
-    const UMBRAL = 0.004;
+    const UMBRAL = 0.002; let piso = 0.004;
 
     // ---------- bucle ----------
     let tAntes = performance.now(), fps = 0, t = 0;
@@ -226,7 +228,10 @@
       renderer.render(scene, camera);
       if (gi.stats.frame % 6 === 0) {
         conv = gi.convergence();
-        if (!asentado && conv.meanChange < UMBRAL && gi.stats.frame - fCambio > 2) asentado = { ms: performance.now() - tCambio, frames: gi.stats.frame - fCambio };
+        // asentado: el cambio medio por cuadro baja al piso de ruido (lo que cambia la grilla quieta)
+        const quieto = gi.stats.frame - fCambio > 240;
+        if (quieto) piso = piso * 0.9 + conv.meanChange * 0.1;
+        if (!asentado && conv.meanChange < Math.max(UMBRAL, piso * 1.3) && gi.stats.frame - fCambio > 2) asentado = { ms: performance.now() - tCambio, frames: gi.stats.frame - fCambio };
       }
       const s = gi.stats;
       $('stats').textContent =
@@ -237,6 +242,7 @@
         `tri estáticos ${s.trianglesStatic} · luces ${s.lights}\n` +
         `histéresis ${s.hysteresis.toFixed(3)}\n` +
         `cambio medio ${(conv.meanChange * 100).toFixed(2)} %/cuadro\n` +
+        `umbral ${(Math.max(UMBRAL, piso * 1.3) * 100).toFixed(2)} %\n` +
         (asentado ? `asentado en ${asentado.frames} cuadros (${(asentado.ms / 1000).toFixed(2)} s)` : `asentándose… ${gi.stats.frame - fCambio} cuadros`);
     });
     addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
