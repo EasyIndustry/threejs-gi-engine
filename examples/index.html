@@ -13,6 +13,8 @@
     #stats { font: 11px ui-monospace, monospace; white-space: pre; margin-top: 6px; }
     .v { width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
     #ayuda { position: fixed; bottom: 8px; left: 8px; color: #fff; background: #0008; padding: 4px 8px; border-radius: 4px; }
+    #etiquetas { position: fixed; top: 8px; right: 8px; left: 270px; display: none; justify-content: space-between; pointer-events: none; font: bold 13px system-ui; color: #fff; text-shadow: 0 1px 3px #000; }
+    #division { position: fixed; top: 0; bottom: 0; left: 50%; width: 2px; background: #fff8; display: none; pointer-events: none; }
   </style>
   <script type="importmap">
     { "imports": {
@@ -24,10 +26,17 @@
 </head>
 <body>
   <div id="panel">
-    <b>GI dinámica (DDGI)</b>
+    <b>GI dinámica (DDGI) 0.2</b>
     <label><input type="checkbox" id="gi" checked> GI</label>
+    <label>calidad <select id="calidad"><option>baja</option><option selected>media</option><option>alta</option><option>ultra</option></select></label>
+    <label>presupuesto <select id="budget"><option value="0">sin</option><option>2</option><option>4</option><option>6</option><option>8</option><option>12</option></select> ms</label>
+    <label><input type="checkbox" id="reloc" checked> reubicar sondas</label>
+    <label><input type="checkbox" id="clasif" checked> clasificar (apagar las que no aportan)</label>
+    <label><input type="checkbox" id="contacto" checked> contacto (AO en pantalla)</label>
+    <label>radio <input type="range" id="cr" min="0.05" max="1.5" step="0.05" value="0.5"><span class="v" id="crv"></span></label>
+    <label>comparar con 0.1 <select id="cmp"><option value="no">no</option><option value="partida">pantalla partida</option><option value="alternar">alternar (tecla V)</option></select></label>
     <label><input type="checkbox" id="feedback" checked> rebotes infinitos (realimentación)</label>
-    <label><input type="checkbox" id="sondas"> ver sondas</label>
+    <label><input type="checkbox" id="sondas"> ver sondas (magenta: reubicadas; chicas: apagadas)</label>
     <label><input type="checkbox" id="cheb" checked> Chebyshev (sin fugas)</label>
     <h4>Sol</h4>
     <label>azimut <input type="range" id="az" min="0" max="360" value="215"><span class="v" id="azv"></span></label>
@@ -42,19 +51,46 @@
     <h4>Sondas</h4>
     <label>histéresis <input type="range" id="hy" min="0.5" max="0.995" step="0.005" value="0.97"><span class="v" id="hyv"></span></label>
     <label>rayos/sonda <select id="rays"><option>32</option><option>64</option><option selected>128</option><option>256</option></select></label>
-    <label>sondas/cuadro <select id="ppf"><option value="0" selected>todas</option><option>256</option><option>512</option><option>1024</option></select></label>
+    <label>sondas/cuadro <select id="ppf"><option value="0" selected>todas</option><option>256</option><option>512</option><option>1024</option><option>1152</option></select></label>
     <label>intensidad GI <input type="range" id="gk" min="0" max="3" step="0.05" value="1"><span class="v" id="gkv"></span></label>
     <div id="stats"></div>
   </div>
-  <div id="ayuda">Arrastrá la caja amarilla o la lámpara por el piso · fuera de ellos mueve la cámara · <code>gi</code> en la consola</div>
+  <div id="division"></div>
+  <div id="etiquetas"><span>0.1 (16×6×12 · 128 rayos · sin reubicar · sin contacto)</span><span id="etq2">0.2</span></div>
+  <div id="ayuda">Arrastrá la caja amarilla o la lámpara por el piso · fuera de ellos mueve la cámara · <code>gi</code>, <code>gi01</code> en la consola</div>
   <script type="module">
     // Una sala tipo Cornell (piso rojo, pared verde) con ventana y puerta, una columna, una caja
     // amarilla y una lámpara emisiva que se arrastran, y una esfera azul que se mueve sola. El sol
-    // se mueve con los sliders. ?glb=ruta.glb carga un modelo en vez de la sala.
+    // se mueve con los sliders. ?glb=ruta.glb carga un modelo en vez de la sala (lee
+    // KHR_materials_pbrSpecularGlossiness). ?q=baja|media|alta|ultra, ?budget=ms, ?contact=0,
+    // ?reloc=0, ?cmp=partida|alternar.
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { createGI } from '../adapters/three.js';
+
+    // KHR_materials_pbrSpecularGlossiness → MeshStandardMaterial (copiado de decoracion-web,
+    // src/importar/index.js): diffuseFactor/diffuseTexture → color/map, sin metal.
+    function specGlossPlugin(parser) {
+      const NOMBRE = 'KHR_materials_pbrSpecularGlossiness';
+      const ext = (i) => parser.json.materials?.[i]?.extensions?.[NOMBRE];
+      return {
+        name: NOMBRE,
+        getMaterialType: (i) => (ext(i) ? THREE.MeshStandardMaterial : null),
+        extendMaterialParams(i, params) {
+          const e = ext(i);
+          if (!e) return Promise.resolve();
+          const d = e.diffuseFactor ?? [1, 1, 1, 1];
+          params.color = new THREE.Color().setRGB(d[0], d[1], d[2], THREE.LinearSRGBColorSpace);
+          params.opacity = d[3];
+          params.metalness = 0;
+          params.roughness = 1 - (e.glossinessFactor ?? 1);
+          const p = [];
+          if (e.diffuseTexture) p.push(parser.assignTexture(params, 'map', e.diffuseTexture, THREE.SRGBColorSpace));
+          return Promise.all(p);
+        },
+      };
+    }
 
     const q = new URLSearchParams(location.search);
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -112,13 +148,8 @@
     }
 
     async function modelo(url) {
-      const g = await new GLTFLoader().loadAsync(url);
-      g.scene.traverse((m) => {
-        if (!m.isMesh) return;
-        m.castShadow = m.receiveShadow = true;
-        // KHR_materials_pbrSpecularGlossiness sin soporte: el loader pelado deja metalness 1
-        for (const mat of Array.isArray(m.material) ? m.material : [m.material]) if (mat.isMeshStandardMaterial) { mat.metalness = 0; mat.roughness = Math.max(mat.roughness, 0.6); }
-      });
+      const g = await new GLTFLoader().register(specGlossPlugin).loadAsync(url);
+      g.scene.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
       scene.add(g.scene);
       const box = new THREE.Box3().setFromObject(g.scene), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
       extension = Math.max(s.x, s.z) / 2;
@@ -135,16 +166,36 @@
 
     const glb = q.get('glb');
     const caja0 = glb ? await modelo(glb) : sala();
-    const res = (q.get('res') ?? (glb ? '24,8,24' : '16,6,12')).split(',').map(Number);
+    const res01 = glb ? [24, 8, 24] : [16, 6, 12];
+    const calidad = q.get('q') ?? 'media';
+    const explicito = {};
+    if (q.has('res')) explicito.resolution = q.get('res').split(',').map(Number);
+    if (q.has('rays')) explicito.raysPerProbe = Number(q.get('rays'));
+    if (q.has('ppf')) explicito.probesPerFrame = Number(q.get('ppf')) || null;
+    if (q.has('budget')) explicito.budgetMs = Number(q.get('budget')) || null;
     const gi = createGI({
       THREE, renderer, scene, sun,
       sky: { ...DIA, intensity: 1 },
-      bounds: glb ? 'auto' : caja0, resolution: res,
-      raysPerProbe: Number(q.get('rays') ?? 128), probesPerFrame: Number(q.get('ppf') ?? 0) || null,
+      bounds: glb ? 'auto' : caja0, quality: calidad, ...explicito,
+      relocation: q.get('reloc') !== '0', classification: q.get('reloc') !== '0',
+      contact: q.get('contact') !== '0',
       sync: q.has('sync'),
     });
     gi.apply(scene);
-    window.gi = gi; window.THREE = THREE; window.scene = scene; window.sun = sun;
+    // la misma escena con lo de 0.1 (grilla fija, 128 rayos, sin reubicar, sin contacto) para comparar:
+    // no se parcha; antes de dibujar su mitad se le prestan sus texturas y uniformes a los materiales
+    const gi01 = createGI({
+      THREE, renderer, scene, sun, sky: { ...DIA, intensity: 1 },
+      bounds: glb ? 'auto' : caja0, resolution: res01, raysPerProbe: 128, probesPerFrame: glb ? 512 : null,
+      relocation: false, classification: false, contact: false,
+    });
+    const gis = [gi, gi01];
+    function conUniformes(otra, dibujar) {
+      const U = gi.uniforms, antes = {};
+      for (const k in U) { antes[k] = U[k].value; U[k].value = otra.uniforms[k].value; }
+      try { dibujar(); } finally { for (const k in U) U[k].value = antes[k]; }
+    }
+    window.gi = gi; window.gi01 = gi01; window.THREE = THREE; window.scene = scene; window.sun = sun;
 
     // ---------- asentarse: cuánto tarda la grilla en dejar de cambiar después de un cambio ----------
     let tCambio = performance.now(), fCambio = 0, asentado = null, conv = { meanChange: 0, meanLuminance: 0 };
@@ -164,7 +215,7 @@
       sun.shadow.camera.updateProjectionMatrix();
       const t = Math.min(1, Math.max(0, (+$('el').value + 5) / 20));
       const top = new THREE.Color(NOCHE.top).lerp(new THREE.Color(DIA.top), t), bot = new THREE.Color(NOCHE.bottom).lerp(new THREE.Color(DIA.bottom), t);
-      gi.setSky(top, bot, 1);
+      for (const g of gis) g.setSky(top, bot, 1);
       scene.background = top.clone().convertLinearToSRGB();
       $('azv').textContent = $('az').value + '°'; $('elv').textContent = $('el').value + '°';
       marcarCambio();
@@ -177,20 +228,52 @@
     }
     ['az', 'el'].forEach((id) => $(id).addEventListener('input', ponerSol));
     ['li', 'lc', 'lamp'].forEach((id) => $(id).addEventListener('input', ponerLampara));
-    $('gi').addEventListener('change', (e) => { gi.enabled = e.target.checked; hemi.intensity = e.target.checked ? 0.05 : 0.6; });
-    $('feedback').addEventListener('change', (e) => { gi.set({ feedback: e.target.checked }); marcarCambio(); });
+    $('gi').addEventListener('change', (e) => { for (const g of gis) g.enabled = e.target.checked; hemi.intensity = e.target.checked ? 0.05 : 0.6; });
+    $('feedback').addEventListener('change', (e) => { for (const g of gis) g.set({ feedback: e.target.checked }); marcarCambio(); });
+    function sincronizar() {
+      const o = gi.options;
+      $('calidad').value = o.quality ?? 'media';
+      $('budget').value = String(o.budgetMs ?? 0);
+      if (![...$('budget').options].some((x) => x.value === $('budget').value)) { const op = document.createElement('option'); op.textContent = String(o.budgetMs); $('budget').append(op); $('budget').value = op.textContent; }
+      $('rays').value = String(o.raysPerProbe);
+      if ($('rays').value === '') { const op = document.createElement('option'); op.textContent = String(o.raysPerProbe); $('rays').append(op); $('rays').value = op.textContent; }
+      $('ppf').value = String(o.probesPerFrame ?? 0);
+      if ($('ppf').value === '') { const op = document.createElement('option'); op.textContent = String(o.probesPerFrame); $('ppf').append(op); $('ppf').value = op.textContent; }
+      $('hy').value = String(o.hysteresis); $('hyv').textContent = o.hysteresis.toFixed(3);
+      $('reloc').checked = o.relocation; $('clasif').checked = o.classification; $('contacto').checked = o.contact.enabled;
+      $('cr').value = String(o.contact.radius ?? 0.6 * Math.min(...gi.grid.spacing)); $('crv').textContent = (+$('cr').value).toFixed(2);
+      const r = gi.grid.resolution;
+      $('etq2').textContent = `0.2 ${o.quality ?? ''} (${r.join('×')} · ${o.raysPerProbe} rayos${o.relocation ? ' · reubicadas' : ''}${o.contact.enabled ? ' · contacto' : ''})`;
+    }
+    $('calidad').addEventListener('change', (e) => { gi.set({ quality: e.target.value, ...(q.has('budget') ? { budgetMs: Number(q.get('budget')) || null } : {}) }); sincronizar(); marcarCambio(); });
+    $('budget').addEventListener('change', (e) => { gi.set({ budgetMs: Number(e.target.value) || null }); sincronizar(); });
+    $('reloc').addEventListener('change', (e) => { gi.set({ relocation: e.target.checked }); marcarCambio(); sincronizar(); });
+    $('clasif').addEventListener('change', (e) => { gi.set({ classification: e.target.checked }); marcarCambio(); sincronizar(); });
+    $('contacto').addEventListener('change', (e) => { gi.set({ contact: e.target.checked }); sincronizar(); });
+    $('cr').addEventListener('input', (e) => { gi.set({ contact: { ...gi.options.contact, radius: +e.target.value } }); $('crv').textContent = (+e.target.value).toFixed(2); });
+    let verViejo = false;
+    function ponerComparar() {
+      const m = $('cmp').value;
+      $('division').style.display = m === 'partida' ? 'block' : 'none';
+      $('etiquetas').style.display = m === 'partida' ? 'flex' : 'none';
+      if (m !== 'no') { gi01.reset(); marcarCambio(); }
+    }
+    $('cmp').addEventListener('change', ponerComparar);
+    addEventListener('keydown', (e) => { if (e.key === 'v' || e.key === 'V') verViejo = !verViejo; });
+    if (q.get('cmp')) $('cmp').value = q.get('cmp');
     $('sondas').addEventListener('change', (e) => gi.debug(e.target.checked));
     $('cheb').addEventListener('change', (e) => {
       scene.traverse((m) => { for (const mat of [m.material].flat()) if (mat?.isMeshStandardMaterial) { mat.defines ??= {}; if (e.target.checked) delete mat.defines.GI_NO_CHEBYSHEV; else mat.defines.GI_NO_CHEBYSHEV = ''; mat.needsUpdate = true; } });
     });
     $('hy').addEventListener('input', (e) => { gi.set({ hysteresis: +e.target.value }); $('hyv').textContent = (+e.target.value).toFixed(3); });
-    $('rays').addEventListener('change', (e) => gi.set({ raysPerProbe: +e.target.value }));
-    $('ppf').addEventListener('change', (e) => gi.set({ probesPerFrame: +e.target.value || null }));
+    $('cheb').addEventListener('change', () => marcarCambio());
+    $('rays').addEventListener('change', (e) => { gi.set({ raysPerProbe: +e.target.value }); sincronizar(); });
+    $('ppf').addEventListener('change', (e) => { gi.set({ probesPerFrame: +e.target.value || null }); sincronizar(); });
     $('gk').addEventListener('input', (e) => { gi.set({ intensity: +e.target.value }); $('gkv').textContent = (+e.target.value).toFixed(2); });
-    $('rays').value = String(gi.options.raysPerProbe); $('ppf').value = String(gi.options.probesPerFrame ?? 0);
-    if ($('ppf').value === '') { const op = document.createElement('option'); op.textContent = String(gi.options.probesPerFrame); $('ppf').append(op); $('ppf').value = op.textContent; }
-    $('hyv').textContent = '0.970'; $('gkv').textContent = '1.00';
+    $('rays').innerHTML = '<option>32</option><option>64</option><option>128</option><option>192</option><option>256</option>';
+    $('gkv').textContent = '1.00';
     ponerSol(); ponerLampara();
+    gi.update(0, camera); sincronizar(); ponerComparar();
 
     // ---------- arrastrar ----------
     const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), plano = new THREE.Plane(), punto = new THREE.Vector3();
@@ -217,15 +300,25 @@
     const UMBRAL = 0.002; let piso = 0.004;
 
     // ---------- bucle ----------
-    let tAntes = performance.now(), fps = 0, t = 0;
+    let tAntes = performance.now(), fps = 0, t = 0, sondasInfo = null;
     renderer.setAnimationLoop(() => {
       const ahora = performance.now(), dt = (ahora - tAntes) / 1000; tAntes = ahora; t += dt;
       fps = fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
       if ($('anim').checked) { $('az').value = (+$('az').value + dt * 20) % 360; ponerSol(); }
       if ($('mover').checked && azul) { azul.position.x = 0.3 + Math.sin(t * 0.8) * 2; marcarCambio(); }
       controls.update();
-      gi.update(dt);
-      renderer.render(scene, camera);
+      const cmp = $('cmp').value;
+      gi.update(dt, camera);
+      if (cmp !== 'no') gi01.update(dt);
+      if (cmp === 'partida') {
+        const w = innerWidth, h = innerHeight;
+        renderer.setScissorTest(true);
+        renderer.setScissor(0, 0, Math.floor(w / 2), h); conUniformes(gi01, () => renderer.render(scene, camera));
+        renderer.setScissor(Math.floor(w / 2), 0, w - Math.floor(w / 2), h); renderer.render(scene, camera);
+        renderer.setScissorTest(false);
+      } else if (cmp === 'alternar' && verViejo) conUniformes(gi01, () => renderer.render(scene, camera));
+      else renderer.render(scene, camera);
+      if (gi.stats.frame % 30 === 0) sondasInfo = gi.probeStats();
       if (gi.stats.frame % 6 === 0) {
         conv = gi.convergence();
         // asentado: el cambio medio por cuadro baja al piso de ruido (lo que cambia la grilla quieta)
@@ -237,8 +330,11 @@
       $('stats').textContent =
         `fps ${fps.toFixed(0)}\n` +
         `GI GPU ${s.gpuMs != null ? s.gpuMs.toFixed(2) + ' ms' : (s.syncMs != null ? s.syncMs.toFixed(2) + ' ms (finish)' : 'n/d')}  CPU ${s.cpuMs.toFixed(2)} ms\n` +
+        `contacto GPU ${s.contactMs != null && gi.options.contact.enabled ? s.contactMs.toFixed(2) + ' ms' : '—'}` + ($('cmp').value !== 'no' && gi01.stats.gpuMs != null ? `  · 0.1: ${gi01.stats.gpuMs.toFixed(2)} ms` : '') + '\n' +
+        `presupuesto ${s.budgetMs != null ? s.budgetMs + ' ms (prom. ' + (s.gpuMsAvg ?? 0).toFixed(2) + ')' : 'sin'}\n` +
+        (sondasInfo ? `prendidas ${sondasInfo.active} · vacías ${sondasInfo.empty} · adentro ${sondasInfo.inside}\nreubicadas ${sondasInfo.moved} (máx ${(sondasInfo.maxOffset * 100).toFixed(0)} % del espaciado)\n` : '') +
         `refit dinámicos ${s.refitMs.toFixed(2)} ms (${s.trianglesDynamic} tri)\n` +
-        `sondas ${s.probes} (${s.probesPerFrame}/cuadro) · ${s.raysPerFrame} rayos\n` +
+        `sondas ${s.probes} ${s.resolution.join('×')} (${s.probesPerFrame}/cuadro) · ${s.raysPerFrame} rayos\n` +
         `tri estáticos ${s.trianglesStatic} · luces ${s.lights}\n` +
         `histéresis ${s.hysteresis.toFixed(3)}\n` +
         `cambio medio ${(conv.meanChange * 100).toFixed(2)} %/cuadro\n` +
