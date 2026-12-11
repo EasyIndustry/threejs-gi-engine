@@ -110,7 +110,8 @@ Opciones (`src/options.js`, con validación): `bounds`, `resolution`, `raysPerPr
 `probesPerFrame`, `hysteresis`, `distanceHysteresis`, `irradianceResolution` (8),
 `distanceResolution` (16), `intensity`, `bias`, `energy` (0,95), `feedback`, `maxDistance`,
 `sharpness`, `convergence: { hysteresis, frames, localRadius, localHysteresis }`, `sunThreshold`,
-`maxLights`, y `sync: true` para medir con `gl.finish` si no hay timer de GPU.
+`maxLights`, y `sync: true` (medir con `gl.finish`; sin verificar: en Chrome `gl.finish` no parece
+esperar a la GPU, así que confiá en `gpuMs` del timer query).
 
 Qué ve la GI: mallas visibles; no `userData.giIgnore`; no vidrios (`transmission > 0` u
 opacidad < 0,5). Albedo = color × promedio del `map` × colores de vértice × (1 − metalness).
@@ -147,6 +148,8 @@ baja el reloj: los números de abajo de la tabla no escalan lineal.)
 - Villa (44 454 triángulos, 4 608 sondas 24×8×24): todas por cuadro ≈150 ms (no va);
   `probesPerFrame: 1024` → 17–35 ms; 512 → 17 ms. El BVH grande hace cada rayo ~10× más caro que
   en la sala.
+  Se ve toda blanca: usa `KHR_materials_pbrSpecularGlossiness` y el `GLTFLoader` pelado no lee su
+  `diffuse`, así que el albedo queda 1 (la GI sirve igual para costo y luz del cielo, pero sin color).
 
 ## Comparación con la grilla horneada del render engine
 
@@ -173,6 +176,8 @@ baja el reloj: los números de abajo de la tabla no escalan lineal.)
 - Ruido temporal con histéresis baja o pocos rayos; histéresis alta = estela al mover cosas.
 - Albedo promedio por material (no por texel), normal de cara.
 - Los emisivos chicos sin `giLight` hacen ruido.
+- Modelos con specular-glossiness: hace falta un loader que lo entienda (o convertirlos) para tener
+  albedo.
 
 ## Próximos pasos
 
