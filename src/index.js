@@ -4,3 +4,7 @@ export * from './grid.js';
 export * from './sampling.js';
 export * from './weights.js';
 export * from './options.js';
+export * from './quality.js';
+export * from './budget.js';
+export * from './relocation.js';
+export * from './contact.js';
