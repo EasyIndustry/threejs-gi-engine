@@ -23,6 +23,9 @@
   lee los rayos fuera del cono que pesa.
 - Ejemplo: calidad, presupuesto, reubicar/clasificar, contacto, comparar con 0.1 (pantalla partida
   o tecla V), plugin de specular-glossiness para la villa.
+- **Al actualizar desde 0.1**: `relocation` y `classification` vienen **prendidas** por defecto
+  (`false` para el comportamiento de 0.1); `contact` viene apagado; sin `quality` la grilla, los
+  rayos y los atlas quedan como en 0.1. `update(dt)` sigue andando (la cámara es opcional).
 - Pruebas puras nuevas: presets, grilla por cantidad, presupuesto (con simulación), reubicación,
   clasificación, rayos fijos, orden de recorrido, AO de contacto.
 

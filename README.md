@@ -130,7 +130,13 @@ sondas por cuadro es cambiar el viewport. El empujón de convergencia (cuando ca
 lámpara) dura `convergence.frames` **vueltas** de la grilla, no cuadros: con pocas sondas por
 cuadro sigue convergiendo rápido.
 
-Sin `quality` quedan los valores de 0.1 (grilla 16×6×16, 128 rayos, todas por cuadro).
+Sin `quality` quedan la grilla, los rayos y los atlas de 0.1 (16×6×16, 128 rayos, todas por
+cuadro), pero la reubicación y la clasificación vienen prendidas (`relocation: false,
+classification: false` para el comportamiento de 0.1). El contacto viene apagado.
+
+Con presupuesto chico en una escena grande, el empujón de convergencia dura muchos cuadros (villa
+ultra: 30 vueltas × 105 cuadros por vuelta) con la histéresis más baja: un poco más de ruido
+durante esos segundos.
 
 ### Contacto y composer
 
