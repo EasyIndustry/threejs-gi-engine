@@ -49,11 +49,10 @@ const LUMA = [0.2126, 0.7152, 0.0722];
  * Crea la GI. `update(dt)` va cada cuadro antes de `renderer.render`.
  * @param {Partial<CreateGIOptions> & { THREE: THREE, renderer: import('three').WebGLRenderer, scene: import('three').Scene }} opts
  */
-let instancias = 0;
+/** @type {WeakMap<any, any>} */ const uniformesPorRenderer = new WeakMap();
 
 export function createGI(opts) {
   const { THREE, renderer, scene } = opts;
-  const idInstancia = ++instancias;
   if (!renderer.capabilities.isWebGL2) throw new Error('createGI necesita WebGL2');
   let o = normalizeOptions(opts);
   const gl = renderer.getContext();
@@ -70,6 +69,12 @@ export function createGI(opts) {
     giContact: { value: /** @type {any} */ (null) }, giContactSize: { value: new THREE.Vector4(1, 1, 1, 1) },
     giContactMode: { value: 0 }, giContactStrength: { value: 1 }, giContactMB: { value: 1 },
   };
+  // Los materiales leen siempre los mismos objetos de uniform (uno por renderer): una GI nueva
+  // (apagar y prender) reusa el programa ya compilado y le cambia los valores, sin compilar ni
+  // acumular programas. Una sola GI parchando materiales por renderer a la vez.
+  const comunes = uniformesPorRenderer.get(renderer);
+  if (comunes) for (const k of Object.keys(U)) { const u = /** @type {any} */ (U)[k]; if (comunes[k]) { comunes[k].value = u.value; /** @type {any} */ (U)[k] = comunes[k]; } else comunes[k] = u; }
+  else uniformesPorRenderer.set(renderer, U);
   const L = { // luces emisivas analíticas
     numLights: { value: 0 },
     lightPos: { value: Array.from({ length: Math.max(1, o.maxLights) }, () => new THREE.Vector4()) },
@@ -553,21 +558,25 @@ export function createGI(opts) {
   }
 
   // ---------- materiales ----------
-  /** @type {Map<any, { obc: any, key: any }>} */ const parchados = new Map();
+  /** @type {Map<any, { obc: any, key: any, propio: any, vivo: { v: boolean } }>} */ const parchados = new Map();
   /** @param {any} mat */
   function parchar(mat) {
     if (!mat?.isMeshStandardMaterial || parchados.has(mat)) return;
     const obc = mat.onBeforeCompile, key = mat.customProgramCacheKey;
-    parchados.set(mat, { obc, key });
-    mat.onBeforeCompile = (/** @type {any} */ shader, /** @type {any} */ r) => {
+    // `vivo` en falso deja el parche inerte (pasa de largo): así se suelta aunque otro (p. ej. las
+    // sombras en cascada) haya encadenado su parche arriba de este después
+    const vivo = { v: true };
+    const propio = function (/** @type {any} */ shader, /** @type {any} */ r) {
       obc?.call(mat, shader, r);
+      if (!vivo.v) return;
       Object.assign(shader.uniforms, U);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${G.GI_PARS}\n${G.CONTACT_PARS}`)
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${G.GI_APPLY}`);
     };
-    // con el id de esta GI: si la app crea otra (apagar y prender), three no reusa el programa con los uniforms de la vieja
-    mat.customProgramCacheKey = () => `${key.call(mat)}|ddgi2:${idInstancia}`;
+    mat.onBeforeCompile = propio;
+    mat.customProgramCacheKey = () => vivo.v ? `${key.call(mat)}|ddgi2` : key.call(mat);
+    parchados.set(mat, { obc, key, propio, vivo });
     mat.needsUpdate = true;
   }
 
@@ -696,8 +705,12 @@ export function createGI(opts) {
     uniforms: U,
     textures: { get irradiance() { return irrRT[front]?.texture; }, get distance() { return distRT[front]?.texture; }, get rays() { return raysRT?.texture; }, get probes() { return probeRT[probeFront]?.texture; }, get contact() { return contacto.texture; } },
     dispose() {
-      // dispose() del material: three suelta sus programas (el parchado de esta GI no se vuelve a usar); las texturas no se tocan
-      for (const [mat, v] of parchados) { mat.onBeforeCompile = v.obc; mat.customProgramCacheKey = v.key; mat.dispose(); mat.needsUpdate = true; }
+      // si otro parchó encima, no se le pisa el parche: el de la GI queda inerte en la cadena
+      for (const [mat, p] of parchados) {
+        p.vivo.v = false;
+        if (mat.onBeforeCompile === p.propio) { mat.onBeforeCompile = p.obc; mat.customProgramCacheKey = p.key; }
+        mat.needsUpdate = true;
+      }
       parchados.clear();
       for (const rt of [...irrRT, ...distRT, ...probeRT, raysRT, reduceRT]) rt?.dispose();
       for (const m of [traceMat, irrMat, distMat, reduceMat, probeMat]) m.dispose();
