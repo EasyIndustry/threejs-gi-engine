@@ -2,13 +2,12 @@
 
 ## 0.2.2
 
-(ver 0.2.1; esta versión reemplaza el arreglo de programas)
+- Los materiales leen uniforms compartidos por renderer: una GI nueva reusa el programa (no compila ni acumula programas al apagar y prender).
+- Al soltar la GI, si otro parche (p. ej. las sombras en cascada) se encadenó arriba, ya no se le pisa: el de la GI queda inerte.
 
 ## 0.2.1
 
 - Arreglo: al crear otra GI después de soltar una (apagar y prender), los materiales seguían con los uniforms de la vieja (three reusaba el programa por la misma clave). La clave del parche lleva ahora un id por instancia.
-- Los materiales leen uniforms compartidos por renderer: una GI nueva reusa el programa (no compila ni acumula programas al apagar y prender).
-- Al soltar la GI, si otro parche (p. ej. las sombras en cascada) se encadenó arriba, ya no se le pisa: el de la GI queda inerte.
 
 ## 0.2.0 — 2026-12-11
 
