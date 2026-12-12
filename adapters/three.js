@@ -696,7 +696,8 @@ export function createGI(opts) {
     uniforms: U,
     textures: { get irradiance() { return irrRT[front]?.texture; }, get distance() { return distRT[front]?.texture; }, get rays() { return raysRT?.texture; }, get probes() { return probeRT[probeFront]?.texture; }, get contact() { return contacto.texture; } },
     dispose() {
-      for (const [mat, v] of parchados) { mat.onBeforeCompile = v.obc; mat.customProgramCacheKey = v.key; mat.needsUpdate = true; }
+      // dispose() del material: three suelta sus programas (el parchado de esta GI no se vuelve a usar); las texturas no se tocan
+      for (const [mat, v] of parchados) { mat.onBeforeCompile = v.obc; mat.customProgramCacheKey = v.key; mat.dispose(); mat.needsUpdate = true; }
       parchados.clear();
       for (const rt of [...irrRT, ...distRT, ...probeRT, raysRT, reduceRT]) rt?.dispose();
       for (const m of [traceMat, irrMat, distMat, reduceMat, probeMat]) m.dispose();

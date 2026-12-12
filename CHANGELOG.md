@@ -3,6 +3,7 @@
 ## 0.2.1
 
 - Arreglo: al crear otra GI después de soltar una (apagar y prender), los materiales seguían con los uniforms de la vieja (three reusaba el programa por la misma clave). La clave del parche lleva ahora un id por instancia.
+- Arreglo: `dispose()` libera los programas de los materiales parchados (antes quedaban 8 programas por cada apagar/prender).
 
 ## 0.2.0 — 2026-12-11
 
