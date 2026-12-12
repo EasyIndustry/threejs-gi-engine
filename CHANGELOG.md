@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.2.2
+
+(ver 0.2.1; esta versión reemplaza el arreglo de programas)
+
 ## 0.2.1
 
 - Arreglo: al crear otra GI después de soltar una (apagar y prender), los materiales seguían con los uniforms de la vieja (three reusaba el programa por la misma clave). La clave del parche lleva ahora un id por instancia.
