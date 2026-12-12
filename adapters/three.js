@@ -49,8 +49,11 @@ const LUMA = [0.2126, 0.7152, 0.0722];
  * Crea la GI. `update(dt)` va cada cuadro antes de `renderer.render`.
  * @param {Partial<CreateGIOptions> & { THREE: THREE, renderer: import('three').WebGLRenderer, scene: import('three').Scene }} opts
  */
+let instancias = 0;
+
 export function createGI(opts) {
   const { THREE, renderer, scene } = opts;
+  const idInstancia = ++instancias;
   if (!renderer.capabilities.isWebGL2) throw new Error('createGI necesita WebGL2');
   let o = normalizeOptions(opts);
   const gl = renderer.getContext();
@@ -563,7 +566,8 @@ export function createGI(opts) {
         .replace('#include <common>', `#include <common>\n${G.GI_PARS}\n${G.CONTACT_PARS}`)
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${G.GI_APPLY}`);
     };
-    mat.customProgramCacheKey = () => `${key.call(mat)}|ddgi2`;
+    // con el id de esta GI: si la app crea otra (apagar y prender), three no reusa el programa con los uniforms de la vieja
+    mat.customProgramCacheKey = () => `${key.call(mat)}|ddgi2:${idInstancia}`;
     mat.needsUpdate = true;
   }
 
